@@ -159,8 +159,11 @@ def test_write_headroom_evidence_records_strong_evidence_when_the_proxy_compress
     assert evidence["proxy"]["requests_compressed"] == 22
 
 
+@pytest.mark.parametrize("workers", [1, 4])
 def test_write_headroom_evidence_is_weak_when_a_fully_configured_arm_sent_no_proxy_traffic(
     tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    workers: int,
 ) -> None:
     """The failure that made three arm-C attempts look like plain baseline runs.
 
@@ -174,8 +177,10 @@ def test_write_headroom_evidence_is_weak_when_a_fully_configured_arm_sent_no_pro
         instance_id="case-1",
         metadata=metadata,
         proxy_delta=proxy_compression_delta(_counters(total=0, compressed=0), _counters(total=0, compressed=0)),
+        workers=workers,
     )
 
+    assert "OPENCLAW_HEADROOM_NO_PROXY_TRAFFIC instance=case-1" in caplog.text
     assert updates["openclaw_headroom_evidence_strong"] == "false"
     assert updates["openclaw_headroom_proxy_traffic_observed"] == "false"
 
@@ -254,18 +259,29 @@ def test_resolve_proxy_url_reads_the_plugin_entry(tmp_path: Path) -> None:
     assert resolve_proxy_url(tmp_path / "absent.json") is None
 
 
-def test_parallel_proxy_counts_are_not_instance_evidence(tmp_path: Path) -> None:
+@pytest.mark.parametrize("compressed", [0, 22])
+def test_parallel_proxy_counts_are_not_instance_evidence(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    compressed: int,
+) -> None:
     metadata = _prepare_profile(tmp_path, context_engine="headroom")
     updates = write_headroom_evidence(
         output_dir=tmp_path / "run",
         instance_id="case-1",
         metadata=metadata,
-        proxy_delta=_compressing_delta(),
+        proxy_delta=proxy_compression_delta(
+            _counters(total=0, compressed=0), _counters(total=29, compressed=compressed)
+        ),
         workers=4,
     )
     evidence = json.loads(Path(updates["openclaw_headroom_evidence_path"]).read_text())
+    assert "OPENCLAW_HEADROOM_NO_PROXY_TRAFFIC" not in caplog.text
     assert updates["openclaw_headroom_evidence_strong"] == "false"
+    assert updates["openclaw_headroom_proxy_traffic_observed"] == "false"
+    assert updates["openclaw_headroom_proxy_compression_observed"] == "false"
     assert evidence["proxy"]["attribution_scope"] == "arm"
+    assert evidence["proxy"]["traffic_observed"] is True
 
 
 def test_headroom_recovery_count_uses_the_requested_store_and_session(tmp_path: Path) -> None:
